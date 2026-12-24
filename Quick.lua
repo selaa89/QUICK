@@ -20146,6 +20146,7 @@ end)
 
 -- ==============================================================================
 -- ============================ LOGIC AUTO FEEDBACK ==========================
+-- ==================== VERSI ASLI + WORKER + PROVEN PATH =======================
 -- ==============================================================================
 
 local function UrlEncode(str)
@@ -20157,194 +20158,226 @@ local function UrlEncode(str)
     return str
 end
 
-
 local function InfoPlayerSatate()
     local ok, result = pcall(function()
         local FuncUtil = require("common.func_util")
         local RoleInfoSystem = require("client.logic.roleinfo.logic_roleinfo")
-
         local roleData = DataMgr and DataMgr.roleData or {}
-
         local seasonId = DataMgr and DataMgr.season_id
         if RoleInfoSystem.AllSeasonIDList and RoleInfoSystem.AllSeasonIDList[1] then
             seasonId = RoleInfoSystem.AllSeasonIDList[1]
         end
-
         local segmentId = DataMgr.maxSegment.SegmentLevel
         local rankName = "Unknown"
         local teamMode = "-"
         local kills = 0
-
         local brSub = SubsystemMgr and SubsystemMgr:Get("BattleResultSubSystem")
         if brSub and brSub.GetBattleResultData then
             local battle_result = brSub:GetBattleResultData()
-
             if battle_result then
                 teamMode = battle_result.BP_TeamModeName or "-"
                 kills = tonumber(battle_result.BP_mykill) or 0
-
                 if battle_result.rating then
                     segmentId = tonumber(battle_result.rating.new_segment) or 101
                 end
             end
         end
-
         local segCfg = FuncUtil.GetRankTableData(segmentId, seasonId)
-        if segCfg then
-            rankName = segCfg.Name or "Unknown"
-        end
-
+        if segCfg then rankName = segCfg.Name or "Unknown" end
         local name = tostring(roleData.nickName or "")
-
-        if #name > 3 then
-            name = name:sub(1, 3) .. "*****"
-        end
-
-        local caption = string.format(
-            "🔥 ZENKO AUTO FEEDBACK 🔥\n" ..
-            "============================\n" ..
-            "👤 Name  : %s\n" ..
-            "🏆 Rank  : %s\n" ..
-            "🗺 Match : %s\n" ..
-            "💀 Kill  : %d\n" ..
-            "📅 Date  : %s\n" ..
-            "============================\n" ..
-            "💬 BUY PAKS PM : @ZENKOADMIN\n",
-            name,                        -- ✅ Name dari game
-            rankName,                    -- ✅ Rank
-            tostring(teamMode),          -- ✅ Match
-            kills,                       -- ✅ Kill
-            os.date("%d-%m-%Y %H:%M:%S") -- ✅ Date
+        if #name > 3 then name = name:sub(1, 3) .. "*****" end
+        return string.format(
+            "🔥 ZENKO AUTO FEEDBACK 🔥\n============================\n" ..
+            "👤 Name  : %s\n🏆 Rank  : %s\n🗺 Match : %s\n💀 Kill  : %d\n📅 Date  : %s\n" ..
+            "============================\n💬 BUY PAKS PM : @ZENKOADMIN\n",
+            name, rankName, tostring(teamMode), kills, os.date("%d-%m-%Y %H:%M:%S")
         )
-
-        return caption
     end)
-
-    if not ok then
+    if not ok or not result or result == "" then
         return "Screenshot"
     end
-
     return result
 end
 
-local function SendTelegramPhoto(imgURL)
-    local caption = InfoPlayerSatate()
+-- ============================ WORKER CONFIG ===================================
 
-    if not caption then
-        caption = ""
+local WORKER_URL = "https://zenko-telegram.getdaffa.workers.dev/"
+local WORKER_SECRET = "zenko_rahasia_123"
+local RESIZE_FACTOR = 0.6
+
+-- ============================ HELPERS ========================================
+
+local function Base64Encode(data)
+    if type(data) ~= "string" or #data == 0 then return "" end
+    local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local out, oi, i = {}, 0, 1
+    while i <= #data - 2 do
+        local a, b, c = string.byte(data, i, i + 2)
+        local v = a * 65536 + b * 256 + c
+        oi = oi + 1
+        out[oi] = string.char(
+            string.byte(alphabet, math.floor(v / 262144) + 1),
+            string.byte(alphabet, math.floor(v / 4096) % 64 + 1),
+            string.byte(alphabet, math.floor(v / 64) % 64 + 1),
+            string.byte(alphabet, v % 64 + 1)
+        )
+        i = i + 3
     end
+    local rem = #data - i + 1
+    if rem == 2 then
+        local a, b = string.byte(data, i, i + 1)
+        local v = a * 65536 + b * 256
+        oi = oi + 1
+        out[oi] = string.char(
+            string.byte(alphabet, math.floor(v / 262144) + 1),
+            string.byte(alphabet, math.floor(v / 4096) % 64 + 1),
+            string.byte(alphabet, math.floor(v / 64) % 64 + 1),
+            string.byte("=")
+        )
+    elseif rem == 1 then
+        local v = string.byte(data, i) * 65536
+        oi = oi + 1
+        out[oi] = string.char(
+            string.byte(alphabet, math.floor(v / 262144) + 1),
+            string.byte(alphabet, math.floor(v / 4096) % 64 + 1),
+            string.byte("="),
+            string.byte("=")
+        )
+    end
+    return table.concat(out)
+end
+
+local function ReadFileBytes(path)
+    local f = io.open(path, "rb")
+    if not f then return "" end
+    local data = f:read("*a") or ""
+    f:close()
+    return data
+end
+
+-- ============================ SCREENSHOT DIRECTORY ==========================
+
+local function AF_GetScreenshotDirectory()
+    local directories = {}
+    local home = os.getenv("HOME")
+    if home and home ~= "" then
+        table.insert(directories, home .. "/Documents/ShadowTrackerExtra/Saved/Screenshots/Android/")
+    end
+    local packages = {
+        "com.tencent.ig",
+        "com.tencent.igfit",
+        "com.vng.pubgmobile",
+        "com.pubg.krmobile",
+        "com.rekoo.pubgm",
+        "com.pubg.imobile",
+    }
+    for _, packageName in ipairs(packages) do
+        table.insert(directories,
+            "/storage/emulated/0/Android/data/" .. packageName
+            .. "/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Screenshots/Android/")
+    end
+
+    local selected = nil
+    for _, directory in ipairs(directories) do
+        local testPath = directory .. "t.tmp"
+        local file = io.open(testPath, "w")
+        if file then
+            file:close()
+            os.remove(testPath)
+            selected = directory
+            break
+        end
+    end
+    return selected
+end
+
+-- ============================ SEND TO WORKER =================================
+
+local function SendToWorker(filePath)
+    local caption = InfoPlayerSatate()
+    if not caption then caption = "" end
 
     local httpManager = ModuleManager.GetModule(ModuleManager.CommonModuleConfig.http_manager)
+    if not httpManager then return false end
 
-    if not httpManager then
-        return false
-    end
-    --[[ DEBUG SCREENSHOT KE CHANNEL FARMING
-    local botToken = "6609211384:AAGFfbkmSrBo6VURLhz5RjbRFQSoshjpP1c"
-    local chatID = "-1002402151277"
-    ]] --
-    -- CHANNEL ZENKO
-    local botToken = "8093668221:AAG4lkiy44_7dnQIAEGBgcz2MPnfH5jQMQI"
-    local chatID = "-1003687133562"
+    local raw = ReadFileBytes(filePath)
+    if #raw == 0 then return false end
 
-    local url =
-        "https://api.telegram.org/bot"
-        .. botToken
-        .. "/sendPhoto"
+    local b64 = Base64Encode(raw)
+    b64 = b64:gsub("%+", "%%2B")
+    b64 = b64:gsub("/", "%%2F")
+    b64 = b64:gsub("=", "%%3D")
 
-    local headers = {
-        ["Content-Type"] = "application/x-www-form-urlencoded"
-    }
-
-    local body =
-        "chat_id="
-        .. tostring(chatID)
-        .. "&photo="
-        .. tostring(imgURL)
-        .. "&caption="
-        .. UrlEncode(caption)
+    local body = "base64_image=" .. b64
+        .. "&caption=" .. UrlEncode(caption)
+        .. "&secret="  .. UrlEncode(WORKER_SECRET)
 
     httpManager:Post(
-        url,
-        headers,
-        body,
-        nil,
-        function(success, response, errorMsg, statusCode)
+        WORKER_URL,
+        { ["Content-Type"] = "application/x-www-form-urlencoded" },
+        body, nil,
+        function(success, response, errorMessage, statusCode)
+            if success then
+                pcall(os.remove, filePath)
+            end
         end,
-        30
+        60
     )
-
     return true
 end
+
+-- ============================ SCREENSHOT =====================================
 
 local function TakeScreenshot()
     local ok = pcall(function()
         local ScreenshotMaker = import("ScreenshotMaker")
-
-        if not ScreenshotMaker then
-            return
-        end
+        if not ScreenshotMaker then return end
 
         local Promise = require("common.Promise")
-        local imagePath = "feedback.jpg"
+        local directory = AF_GetScreenshotDirectory()
+        if not directory then return end
 
-        local sSharePath = ScreenshotMaker.MakePictureByName(
-            imagePath,
-            true
-        )
+        local absPath = directory .. "feedback.jpg"
+        local sSharePath = ScreenshotMaker.MakePictureByName(absPath, true)
+        if not sSharePath then return end
 
-        if not sSharePath then
-            return
-        end
+        local finalPath = sSharePath
+        if not finalPath or finalPath == "" then finalPath = absPath end
 
         Promise.Helper.IngameAwait(0.1, function()
-            return ScreenshotMaker.HasCaptured(sSharePath)
+            return ScreenshotMaker.HasCaptured(finalPath)
         end):Then(function()
-            local ShareMgr = require(
-                "client.logic.share.share_logic"
-            )
+            -- Resize dulu
+            pcall(function()
+                ScreenshotMaker.ResizePicture(finalPath, RESIZE_FACTOR, finalPath)
+            end)
 
-            if not ShareMgr then
-                return
-            end
-
-            ShareMgr.HDmpveUploadFile(
-                sSharePath,
-                function(isSuccess, imgURL)
-                    if isSuccess and imgURL then
-                        SendTelegramPhoto(imgURL)
+            -- Tunggu 1.5s lalu baca + kirim
+            local ticker = require("common.time_ticker")
+            if ticker and ticker.AddTimerOnce then
+                ticker.AddTimerOnce(1.5, function()
+                    if #ReadFileBytes(finalPath) > 0 then
+                        SendToWorker(finalPath)
                     end
-                end,
-                0,
-                ShareMgr.ShareFileType.Share,
-                true
-            )
+                end)
+            end
         end)
     end)
-
     return ok
 end
+
+-- ============================ GAME END DETECTOR ==============================
 
 _G.hasTakenScreenshot = false
 _G.screenshotDelay = -1
 
 local function CheckGameEnd()
     local ok, err = pcall(function()
-        local brSub = SubsystemMgr
-            and SubsystemMgr:Get("BattleResultSubSystem")
+        local brSub = SubsystemMgr and SubsystemMgr:Get("BattleResultSubSystem")
+        if not brSub then return end
 
-        if not brSub then
-            return
-        end
-
-        local chickenLogic =
-            brSub:GetResultProcessLogic(
-                "BattleResultChickenDrawLogic"
-            )
-
-        if not chickenLogic then
-            return
-        end
+        local chickenLogic = brSub:GetResultProcessLogic("BattleResultChickenDrawLogic")
+        if not chickenLogic then return end
 
         if chickenLogic.Reason ~= "win" then
             _G.hasTakenScreenshot = false
@@ -20352,37 +20385,28 @@ local function CheckGameEnd()
             return
         end
 
-        if not _G.hasTakenScreenshot
-            and _G.screenshotDelay == -1 then
+        if not _G.hasTakenScreenshot and _G.screenshotDelay == -1 then
             _G.screenshotDelay = 50
         end
 
         if _G.screenshotDelay > 0 then
             _G.screenshotDelay = _G.screenshotDelay - 1
-
             if _G.screenshotDelay == 0 then
                 _G.hasTakenScreenshot = true
                 TakeScreenshot()
             end
         end
     end)
-
-    if not ok then
-        WriteLogMessage(
-            "CheckGameEnd ERROR: "
-            .. tostring(err)
-        )
-    end
 end
+
+-- ============================ ENTRY POINT ====================================
 
 function tespict()
     local Promise = require("common.Promise")
-
     Promise.Helper.IngameAwait(0.1, function()
         return F.getLocalChar() ~= nil
     end):Then(function()
         local char = F.getLocalChar()
-
         if char then
             char:AddGameTimer(0.10, true, CheckGameEnd)
         end
